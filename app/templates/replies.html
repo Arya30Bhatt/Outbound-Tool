@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Replies</h2>
+{% if waiting %}<p>{{ waiting }} uploaded replies are dated later and will be processed on their day.</p>{% endif %}
+{% if not known and not unknown %}<p>No replies processed yet.</p>{% endif %}
+{% for r in known %}
+<article>
+  <header>Day {{ r.day }} &middot; {{ r.email }} &middot; <strong>{{ label_names[r.label] }}</strong></header>
+  <blockquote class="text">{{ r.text }}</blockquote>
+  {% if r.error %}<div class="flash bad">{{ r.error }}</div>{% endif %}
+  {% if r.label == "needs_review" %}
+  <form method="post" action="/replies/{{ r.id }}/label">
+    <fieldset role="group">
+      <select name="label" required aria-label="Label">
+        <option value="">Choose a label</option>
+        {% for key, name in label_names.items() if key != "needs_review" %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+      </select>
+      <button type="submit">Save label</button>
+    </fieldset>
+  </form>
+  {% elif r.draft_status == "approved" %}
+    <p><strong>Approved answer</strong></p><div class="text">{{ r.draft }}</div>
+  {% elif r.draft_status == "pending" %}
+  <form method="post" action="/replies/{{ r.id }}/draft">
+    <label>Draft answer <textarea name="draft">{{ r.draft }}</textarea></label>
+    <div class="buttons">
+      <button type="submit" name="action" value="approve">Save and approve</button>
+      <button type="submit" name="action" value="save" class="secondary">Save only</button>
+    </div>
+  </form>
+    {% if not r.draft %}<form method="post" action="/replies/{{ r.id }}/retry"><button type="submit" class="outline">Try drafting again</button></form>{% endif %}
+  {% endif %}
+</article>
+{% endfor %}
+{% if unknown %}
+<h3>From unknown addresses</h3>
+<table><thead><tr><th>Day</th><th>From</th><th>Label</th><th>Reply</th></tr></thead><tbody>
+  {% for r in unknown %}<tr><td>{{ r.day }}</td><td>{{ r.email }}</td><td>{{ label_names[r.label] }}</td><td class="text">{{ r.text }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% endblock %}

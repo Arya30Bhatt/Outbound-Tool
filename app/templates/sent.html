@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Sent emails (simulated)</h2>
+{% if not emails %}<p>Nothing sent yet.</p>{% else %}
+<table><thead><tr><th>Day</th><th>To</th><th>Email</th><th>Final text</th></tr></thead><tbody>
+  {% for e in emails %}
+  <tr><td>{{ e.day }}</td><td>{{ e.email }}</td><td>{{ e.step }}</td>
+      <td><details><summary>{{ e.subject }}</summary><div class="text">{{ e.body }}</div></details></td></tr>
+  {% endfor %}
+</tbody></table>
+{% endif %}
+{% endblock %}

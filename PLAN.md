@@ -159,6 +159,7 @@ app/
   scoring.py       fit score
   scheduler.py     daily run
   checks.py        email and claim checks
+  sequence.py      generate, edit, approve
   replies.py       reply processing
   ai.py            Claude calls and sample mode
   templates/       HTML pages

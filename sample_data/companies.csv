@@ -1,0 +1,11 @@
+company_name,website,industry,employees,country,tools
+Aster Retail,https://www.asterretail.example/about,Retail,250,India,Tally; Slack
+Bluekite Goods,bluekite.example,D2C,120,India,Zoho
+Cobalt Forge,http://cobaltforge.example,Manufacturing,800,India,SAP
+Dune Mart,dunemart.example,Retail,35,India,Tally
+Ember Works,emberworks.example,Manufacturing,3000,Vietnam,SAP
+Fern Studio,fernstudio.example,D2C,60,India,
+Glyph Software,glyph.example,Software,200,India,Zoho
+Harbor Foods,harborfoods.example,,,India,Tally
+Aster Retail duplicate,ASTERRETAIL.example,Retail,250,India,Tally
+No Website Traders,,Retail,100,India,Tally

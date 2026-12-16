@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Dashboard</h2>
+{% if not approved %}<div class="flash note">No emails will be sent until all 3 are <a href="/sequence">approved</a>.</div>{% endif %}
+<form method="post" action="/run-day" onsubmit="this.querySelector('button').disabled = true">
+  <input type="hidden" name="expected_day" value="{{ day }}">
+  <button type="submit">Run next day (day {{ day }})</button>
+</form>
+<div class="grid">
+  <article><h4>Companies by tier</h4>
+    <table><tbody>
+      <tr><td>A (75 or more)</td><td>{{ tiers.A }}</td></tr>
+      <tr><td>B (55 to 74)</td><td>{{ tiers.B }}</td></tr>
+      <tr><td>C (below 55)</td><td>{{ tiers.C }}</td></tr>
+    </tbody></table>
+  </article>
+  <article><h4>People</h4>
+    <table><tbody>
+      <tr><td>Eligible to email</td><td>{{ people.eligible }}</td></tr>
+      <tr><td>Held (tier C)</td><td>{{ people.held }}</td></tr>
+      <tr><td>Stopped after a reply</td><td>{{ people.stopped }}</td></tr>
+      <tr><td>Paused for review</td><td>{{ people.paused }}</td></tr>
+    </tbody></table>
+  </article>
+  <article><h4>Replies by label</h4>
+    <table><tbody>
+      {% for key, name in label_names.items() %}<tr><td>{{ name }}</td><td>{{ labels.get(key, 0) }}</td></tr>{% endfor %}
+    </tbody></table>
+  </article>
+</div>
+<article><h4>Drafts waiting for approval: {{ drafts }}</h4>{% if drafts %}<a href="/replies">Review drafts</a>{% endif %}</article>
+<article><h4>Emails sent per day</h4>
+  {% if sent %}
+  <table><thead><tr><th>Day</th><th>Emails</th></tr></thead><tbody>
+    {% for number, count in sent %}<tr><td>{{ number }}</td><td>{{ count }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p>No days run yet.</p>{% endif %}
+</article>
+{% endblock %}

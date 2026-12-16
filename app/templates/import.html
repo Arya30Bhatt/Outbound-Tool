@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Import</h2>
+<p>Upload in this order. Importing a file again does not create duplicates.</p>
+{% for kind, title, accept in [("companies", "1. Companies (CSV)", ".csv"), ("contacts", "2. Contacts (CSV)", ".csv"),
+                               ("facts", "3. Product facts (Markdown)", ".md,.txt"), ("replies", "4. Replies (CSV)", ".csv")] %}
+<article>
+  <h4>{{ title }}</h4>
+  <form method="post" action="/import/{{ kind }}" enctype="multipart/form-data">
+    <fieldset role="group">
+      <input type="file" name="file" accept="{{ accept }}" required aria-label="{{ title }}">
+      <button type="submit">Upload</button>
+    </fieldset>
+  </form>
+  {% if kind == "facts" and facts %}<details><summary>Current product facts</summary><div class="text">{{ facts }}</div></details>{% endif %}
+  {% if kind in results %}
+    {% set result = results[kind] %}
+    <p><strong>{{ result.accepted }} accepted</strong>, {{ result.already }} already imported,
+       {{ result.rejected|length }} rejected (latest upload).</p>
+    {% if result.rejected %}
+    <table><thead><tr><th>Line</th><th>Row</th><th>Reason</th></tr></thead><tbody>
+      {% for r in result.rejected %}<tr><td>{{ r.row_no }}</td><td>{{ r.identifier }}</td><td>{{ r.reason }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% endif %}
+  {% endif %}
+</article>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Companies and fit score</h2>
+{% if not companies %}<p>No companies yet. <a href="/import">Import them</a>.</p>{% else %}
+<figure><table>
+  <thead><tr><th>Company</th><th>Industry</th><th>Employees</th><th>Country</th><th>Tools</th><th>Score</th><th>Tier</th><th>People</th></tr></thead>
+  <tbody>
+  {% for c in companies %}
+    <tr>
+      <td>{{ c.name }}<br><small>{{ c.domain }}</small></td>
+      {% for item in c.breakdown %}<td>{{ item.value }}<br><small>+{{ item.points }} of {{ item.max }}</small></td>{% endfor %}
+      <td><strong>{{ c.score }}</strong></td>
+      <td>{{ c.tier }}{% if c.tier == "C" %}<br><small>held</small>{% endif %}</td>
+      <td>{{ c.people }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></figure>
+{% endif %}
+{% endblock %}

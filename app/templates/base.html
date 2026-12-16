@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outbound tool</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    :root { --pico-font-size: 93.75%; }
+    textarea { min-height: 13rem; }
+    .flash { padding: .75rem 1rem; border-left: 4px solid; margin-bottom: 1rem; }
+    .ok { border-color: #2e7d32; background: #edf7ed; }
+    .bad { border-color: #c62828; background: #fdecea; }
+    .note { border-color: #b26a00; background: #fff6e5; }
+    .text { white-space: pre-wrap; }
+    td { vertical-align: top; }
+    .buttons { display: flex; gap: .5rem; }
+    .buttons button { width: auto; }
+  </style>
+</head>
+<body>
+<header class="container">
+  <nav>
+    <ul><li><strong>Outbound tool</strong> &middot; Day {{ day }}</li></ul>
+    <ul>
+      <li><a href="/">Dashboard</a></li>
+      <li><a href="/import">1. Import</a></li>
+      <li><a href="/companies">2. Companies</a></li>
+      <li><a href="/sequence">3. Emails</a></li>
+      <li><a href="/sent">Sent</a></li>
+      <li><a href="/replies">Replies</a></li>
+    </ul>
+  </nav>
+</header>
+<main class="container">
+  {% if sample_mode %}<div class="flash note">Sample mode: no AI key is set, so emails, labels and drafts use saved sample logic.</div>{% endif %}
+  {% if message %}<div class="flash ok" role="status">{{ message }}</div>{% endif %}
+  {% if error %}<div class="flash bad" role="alert">{{ error }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

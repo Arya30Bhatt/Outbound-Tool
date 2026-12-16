@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Email sequence</h2>
+<p>You can use <code>{% raw %}{{first_name}}{% endraw %}</code> and <code>{% raw %}{{company}}{% endraw %}</code>.
+   Every email must be approved before anything is sent. Editing an email removes its approval.</p>
+{% if not facts %}<div class="flash note">Upload product_facts.md on the <a href="/import">Import</a> page first.</div>{% endif %}
+<form method="post" action="/sequence/generate"
+      onsubmit="{% if emails %}if (!confirm('Replace all 3 emails? Your edits will be lost.')) return false; {% endif %}this.querySelector('button').setAttribute('aria-busy', 'true')">
+  <button type="submit" {% if not facts %}disabled{% endif %}>{{ "Write new emails" if emails else "Write 3 emails with AI" }}</button>
+</form>
+{% for email in emails %}
+<article>
+  <h4>Email {{ email.step }} &middot; {{ "Approved" if email.approved else "Not approved" }}</h4>
+  <form method="post" action="/sequence/{{ email.step }}">
+    <label>Subject <input name="subject" value="{{ email.subject }}"></label>
+    <label>Body <textarea name="body">{{ email.body }}</textarea></label>
+    {% if email.problems %}
+    <div class="flash bad"><strong>Blocked:</strong><ul>{% for p in email.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    <div class="buttons">
+      <button type="submit" name="action" value="approve">Save and approve</button>
+      <button type="submit" name="action" value="save" class="secondary">Save only</button>
+    </div>
+  </form>
+</article>
+{% endfor %}
+{% endblock %}
