@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 
 
 def connect(path=None):
-    path = path or os.getenv("DB_PATH", "data/outbound.db")
+    default_path = "/tmp/outbound.db" if os.getenv("VERCEL") else "data/outbound.db"
+    path = path or os.getenv("DB_PATH") or default_path
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     # isolation_level=None: nothing is implicit, we open transactions ourselves.

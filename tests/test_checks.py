@@ -175,3 +175,20 @@ def test_gemini_503_retries_and_falls_back(monkeypatch):
     assert res.subject == "Hi"
     assert len(calls) == 3
     assert "gemini-3.1-flash-lite" in calls[-1]
+
+
+def test_vercel_defaults_db_to_tmp(monkeypatch):
+    from app import db
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    captured = {}
+    real_connect = db.sqlite3.connect
+
+    def fake_connect(p, **kwargs):
+        captured["path"] = p
+        return real_connect(":memory:", **kwargs)
+
+    monkeypatch.setattr(db.sqlite3, "connect", fake_connect)
+    conn = db.connect()
+    conn.close()
+    assert captured["path"] == "/tmp/outbound.db"
