@@ -1,27 +1,129 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Email sequence</h2>
-<p>You can use <code>{% raw %}{{first_name}}{% endraw %}</code> and <code>{% raw %}{{company}}{% endraw %}</code>.
-   Every email must be approved before anything is sent. Editing an email removes its approval.</p>
-{% if not facts %}<div class="flash note">Upload product_facts.md on the <a href="/import">Import</a> page first.</div>{% endif %}
-<form method="post" action="/sequence/generate"
-      onsubmit="{% if emails %}if (!confirm('Replace all 3 emails? Your edits will be lost.')) return false; {% endif %}this.querySelector('button').setAttribute('aria-busy', 'true')">
-  <button type="submit" {% if not facts %}disabled{% endif %}>{{ "Write new emails" if emails else "Write 3 emails with AI" }}</button>
+<p class="lead">Use <code>{% raw %}{{first_name}}{% endraw %}</code> and <code>{% raw %}{{company}}{% endraw %}</code> for names.
+   All 3 must be approved before anything is sent. Editing an email removes its approval.</p>
+{% if not facts %}<div class="flash note"><div class="flash-body"><i data-lucide="info"></i><span>Upload product_facts.md on the <a href="/import">Import</a> page first.</span></div></div>{% endif %}
+{% if emails %}
+{% set approved_count = emails|selectattr("approved")|list|length %}
+<div style="margin-bottom: 1rem">
+  <div class="card-title" style="margin-bottom: .4rem">
+    <strong>{{ approved_count }} of 3 approved.</strong>
+    <span class="badge {{ 'green' if approved_count == 3 else 'amber' }}" data-tippy-content="All 3 emails must pass safety checks and be approved before 'Run next day' can send anything.">{{ 'Ready to send' if approved_count == 3 else 'Approval needed' }}</span>
+  </div>
+  <div class="bar"><span style="width: {{ (approved_count * 100 / 3)|round|int }}%"></span></div>
+</div>
+{% endif %}
+<form method="post" action="/sequence/generate" class="ai-toolbar" x-data="{ direction: '' }"
+      hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="this"
+      onsubmit="{% if emails %}if (!confirm('Replace all 3 emails? Your edits will be lost.')) return false; {% endif %}">
+  <div class="ai-bar">
+    <input type="text" name="instruction" x-model="direction"
+           placeholder="Direction for all 3 emails — e.g. concise founder tone, focus on Tally & warehouse visibility"
+           aria-label="Direction for all 3 emails">
+    <button type="submit" class="inline-btn {% if emails %}outline{% endif %}" {% if not facts %}disabled{% endif %}>
+      <i data-lucide="sparkles" class="btn-idle-icon"></i>
+      <i data-lucide="loader-2" class="spin btn-spinner"></i>
+      <span>{{ "Write new emails" if emails else "Write 3 emails with AI" }}</span>
+    </button>
+  </div>
+  <div class="chip-row">
+    <span class="chip-label">Quick style:</span>
+    {% for label, prompt in [
+      ("Shorter", "Make all 3 emails shorter and concise"),
+      ("More casual", "Use a warm, casual founder tone"),
+      ("Focus on Tally/Zoho", "Focus on Tally and Zoho integration"),
+      ("Direct CTA", "End with a direct 15-minute call CTA")
+    ] %}
+    <button type="button" class="chip-btn" @click="direction = {{ prompt|tojson }}">{{ label }}</button>
+    {% endfor %}
+  </div>
 </form>
 {% for email in emails %}
-<article>
-  <h4>Email {{ email.step }} &middot; {{ "Approved" if email.approved else "Not approved" }}</h4>
-  <form method="post" action="/sequence/{{ email.step }}">
-    <label>Subject <input name="subject" value="{{ email.subject }}"></label>
-    <label>Body <textarea name="body">{{ email.body }}</textarea></label>
-    {% if email.problems %}
-    <div class="flash bad"><strong>Blocked:</strong><ul>{% for p in email.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
-    {% endif %}
+<article x-data="emailEditor({{ email.step }})">
+  <script type="application/json" id="email-seed-{{ email.step }}">{{ {"subject": email.subject, "body": email.body, "first": preview_first_name, "company": preview_company}|tojson }}</script>
+  <div class="card-title" style="margin-bottom: .75rem">
+    <h4><i data-lucide="mail"></i>Email {{ email.step }}</h4>
     <div class="buttons">
-      <button type="submit" name="action" value="approve">Save and approve</button>
-      <button type="submit" name="action" value="save" class="secondary">Save only</button>
+      <button type="button" class="ai-toggle-btn" @click="aiOpen = !aiOpen" :aria-expanded="aiOpen">
+        <i data-lucide="sparkles"></i><span>Ask AI to edit this email</span>
+      </button>
+      <span class="badge {{ 'green' if email.approved else 'amber' }}" data-tippy-content="{{ 'Approved and ready to send.' if email.approved else 'Needs approval before sending. Any edit clears approval.' }}"><i data-lucide="{{ 'check' if email.approved else 'clock' }}"></i>{{ "Approved" if email.approved else "Not approved" }}</span>
+    </div>
+  </div>
+  <div class="ai-edit-drawer" x-show="aiOpen" x-cloak x-transition.opacity.duration.200ms>
+    <form method="post" action="/sequence/{{ email.step }}/ai-edit"
+          hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="this">
+      <input type="hidden" name="subject" :value="subject">
+      <input type="hidden" name="body" :value="body">
+      <div class="ai-bar">
+        <input type="text" name="instruction" x-model="aiPrompt" required
+               placeholder="Ask AI to edit Email {{ email.step }} — e.g. make it shorter, mention low-stock alerts, softer CTA"
+               aria-label="Instruction to edit Email {{ email.step }}">
+        <button type="submit" class="btn-primary inline-btn" {% if not facts %}disabled{% endif %}>
+          <i data-lucide="wand-2" class="btn-idle-icon"></i>
+          <i data-lucide="loader-2" class="spin btn-spinner"></i>
+          <span>Apply with AI</span>
+        </button>
+      </div>
+    </form>
+  </div>
+  <form method="post" action="/sequence/{{ email.step }}" hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="#seq-indicator-{{ email.step }}">
+    <label>Subject <input name="subject" value="{{ email.subject }}" x-model="subject"></label>
+    <label>Body <textarea name="body" x-model="body">{{ email.body }}</textarea></label>
+    <div class="field-meta">
+      <span>Allowed placeholders: <code>{% raw %}{{first_name}}{% endraw %}</code>, <code>{% raw %}{{company}}{% endraw %}</code></span>
+      <span :class="wordClass" x-text="wordLabel">0 / 120 words</span>
+    </div>
+    {% if email.problems %}
+    <div class="flash bad"><div class="flash-body"><i data-lucide="alert-triangle"></i><div><strong>Blocked:</strong><ul>{% for p in email.problems %}<li>{{ p }}</li>{% endfor %}</ul></div></div></div>
+    {% endif %}
+    <div class="preview-panel">
+      <div class="card-title" style="margin-bottom: .35rem">
+        <span class="preview-panel-label" style="margin-bottom: 0"><i data-lucide="eye"></i>Live preview for {{ preview_for }}</span>
+        <button type="button" class="pill-btn" @click="showPreview = !showPreview" x-text="showPreview ? 'Hide preview' : 'Show preview'"></button>
+      </div>
+      <div x-show="showPreview" x-transition.opacity.duration.200ms>
+        <p style="margin: .45rem 0 .4rem"><strong x-text="fill(subject) || '(No subject)'">{{ email.preview_subject }}</strong></p>
+        <div class="text" x-text="fill(body)">{{ email.preview_body }}</div>
+      </div>
+    </div>
+    <div class="buttons" style="margin-top: .85rem">
+      <button type="submit" name="action" value="approve"><i data-lucide="check-circle"></i>Save and approve</button>
+      <button type="submit" name="action" value="save" class="secondary"><i data-lucide="save"></i>Save only</button>
+      <span id="seq-indicator-{{ email.step }}" class="htmx-indicator"><i data-lucide="loader-2" class="spin"></i>Saving...</span>
     </div>
   </form>
 </article>
 {% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+  window.emailEditor = function(step) {
+    const raw = document.getElementById('email-seed-' + step)?.textContent || '{}';
+    const seed = JSON.parse(raw);
+    return {
+      aiOpen: false,
+      aiPrompt: '',
+      showPreview: true,
+      subject: seed.subject || '',
+      body: seed.body || '',
+      first: seed.first || 'there',
+      company: seed.company || 'your company',
+      fill(text) {
+        return (text || '').replace(/\{\{(first_name|company)\}\}/g, (_, k) => k === 'first_name' ? this.first : this.company);
+      },
+      get wordCount() {
+        const t = (this.body || '').trim();
+        return t ? t.split(/\s+/).length : 0;
+      },
+      get wordLabel() {
+        return `${this.wordCount} / 120 words`;
+      },
+      get wordClass() {
+        return this.wordCount > 120 ? 'word-over' : this.wordCount >= 105 ? 'word-warn' : 'word-ok';
+      }
+    };
+  };
+</script>
 {% endblock %}

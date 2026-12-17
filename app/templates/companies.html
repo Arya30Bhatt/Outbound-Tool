@@ -1,20 +1,84 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Companies and fit score</h2>
-{% if not companies %}<p>No companies yet. <a href="/import">Import them</a>.</p>{% else %}
-<figure><table>
-  <thead><tr><th>Company</th><th>Industry</th><th>Employees</th><th>Country</th><th>Tools</th><th>Score</th><th>Tier</th><th>People</th></tr></thead>
-  <tbody>
-  {% for c in companies %}
-    <tr>
-      <td>{{ c.name }}<br><small>{{ c.domain }}</small></td>
-      {% for item in c.breakdown %}<td>{{ item.value }}<br><small>+{{ item.points }} of {{ item.max }}</small></td>{% endfor %}
-      <td><strong>{{ c.score }}</strong></td>
-      <td>{{ c.tier }}{% if c.tier == "C" %}<br><small>held</small>{% endif %}</td>
-      <td>{{ c.people }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table></figure>
+<p class="lead">Highest score first. People at tier C companies are held and never emailed.</p>
+{% if not companies %}<article>No companies yet. <a href="/import" hx-boost="true" hx-swap="innerHTML transition:true">Import them</a>.</article>{% else %}
+<article class="table-card" id="companies-card">
+  <div class="filter-pills" id="tier-filters" style="padding: 12px 16px 0">
+    <button type="button" class="pill-btn active" data-tier="">All ({{ companies|length }})</button>
+    <button type="button" class="pill-btn" data-tier="Tier A">Tier A ({{ companies|selectattr('tier', 'equalto', 'A')|list|length }})</button>
+    <button type="button" class="pill-btn" data-tier="Tier B">Tier B ({{ companies|selectattr('tier', 'equalto', 'B')|list|length }})</button>
+    <button type="button" class="pill-btn" data-tier="Tier C">Tier C ({{ companies|selectattr('tier', 'equalto', 'C')|list|length }})</button>
+  </div>
+  <figure><table id="companies-table">
+    <thead>
+      <tr>
+        <th>Company</th>
+        <th>Score</th>
+        <th>Tier</th>
+        <th>Industry</th>
+        <th>Employees</th>
+        <th>Country</th>
+        <th>Tools</th>
+        <th class="col-num">People</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for c in companies %}
+      {% set score_tip = "Fit Score " ~ c.score ~ "/100: " ~ (c.breakdown | map(attribute='points') | join(' + ')) ~ " pts (Industry + Employees + Country + Tools)" %}
+      {% set tier_tip = {'A': 'Tier A (75–100): High fit, prioritized first in daily sends.', 'B': 'Tier B (55–74): Medium fit, emailed after Tier A.', 'C': 'Tier C (below 55): Held back and never emailed.'}.get(c.tier, '') %}
+      <tr>
+        <td><strong>{{ c.name }}</strong><br><small>{{ c.domain }}</small></td>
+        <td data-tippy-content="{{ score_tip }}">
+          <div class="score-line"><span class="score-val">{{ c.score }}</span><span class="score-max">/ 100</span></div>
+          <div class="bar bar-slim bar-tier-{{ c.tier|lower }}"><span style="width: {{ c.score }}%"></span></div>
+        </td>
+        <td><span class="badge {{ {'A': 'green', 'B': 'blue'}.get(c.tier, '') }}" data-tippy-content="{{ tier_tip }}">Tier {{ c.tier }}{% if c.tier == "C" %} &middot; held{% endif %}</span></td>
+        {% for item in c.breakdown %}
+        <td>
+          {% if item.value == "unknown" %}<span class="val-unknown">unknown</span>{% else %}{{ item.value }}{% endif %}
+          <span class="pts-sub {{ 'pts-pos' if item.points > 0 else 'pts-zero' }}">+{{ item.points }} / {{ item.max }}</span>
+        </td>
+        {% endfor %}
+        <td class="col-num">{{ c.people }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></figure>
+</article>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  (function() {
+    if (!window.simpleDatatables) return;
+    const tableEl = document.getElementById('companies-table');
+    if (!tableEl) return;
+    const dt = new simpleDatatables.DataTable(tableEl, {
+      searchable: true,
+      perPage: 25,
+      perPageSelect: false,
+      labels: { placeholder: 'Search companies...', noRows: 'No matching companies' }
+    });
+    const filters = document.getElementById('tier-filters');
+    const topBar = document.querySelector('#companies-card .datatable-top');
+    if (filters && topBar) {
+      filters.style.padding = '0';
+      topBar.prepend(filters);
+    }
+    const refreshTips = () => { if (window.initOutboundUI) window.initOutboundUI({ allowToast: false }); };
+    refreshTips();
+    dt.on('datatable.update', refreshTips);
+    dt.on('datatable.page', refreshTips);
+    dt.on('datatable.sort', refreshTips);
+    document.querySelectorAll('#tier-filters .pill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#tier-filters .pill-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tier = btn.dataset.tier;
+        dt.search(tier, tier ? [2] : undefined);
+      });
+    });
+  })();
+</script>
 {% endblock %}

@@ -2,9 +2,11 @@
 import json
 import os
 import re
+import time
 from typing import Literal
 
 import anthropic
+import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 LABELS = ("interested", "question", "not_now", "unsubscribe", "out_of_office")
@@ -41,18 +43,110 @@ class Claims(BaseModel):
     unsupported_claims: list[str]
 
 
-def has_ai():
+def active_provider():
+    """Return (provider, model_name) according to priority: Gemini -> Anthropic -> sample."""
     if os.getenv("OUTBOUND_SAMPLE_MODE"):
-        return False
-    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+        return ("sample", None)
+    if (os.getenv("GEMINI_API_KEY") or "").strip():
+        return ("gemini", (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip())
+    if (os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or "").strip():
+        return ("anthropic", (os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5").strip())
+    return ("sample", None)
 
 
-def ask(system, content, schema):
-    """One request that must come back as JSON matching `schema`."""
+def ai_status():
+    provider, model = active_provider()
+    return {"provider": provider, "model": model, "sample_mode": provider == "sample"}
+
+
+def has_ai():
+    return active_provider()[0] != "sample"
+
+
+def _gemini_schema(schema):
+    """Convert Pydantic JSON Schema to Gemini OpenAPI 3.0 responseSchema."""
+    raw = schema.model_json_schema()
+    defs = raw.pop("$defs", {})
+
+    def clean(node):
+        if isinstance(node, list):
+            return [clean(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref_name = node["$ref"].rsplit("/", 1)[-1]
+            return clean(dict(defs.get(ref_name, {})))
+        out = {}
+        for k, v in node.items():
+            if k in ("additionalProperties", "title", "$schema"):
+                continue
+            if k == "type" and isinstance(v, str):
+                out[k] = v.upper()
+            else:
+                out[k] = clean(v)
+        return out
+
+    return clean(raw)
+
+
+def _ask_gemini(system, content, schema, model):
+    key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    payload = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": content}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": _gemini_schema(schema),
+            "temperature": 0.4,
+        },
+    }
+    models = [model]
+    if not os.getenv("GEMINI_MODEL"):
+        for fallback in ("gemini-3.1-flash-lite", "gemini-3.5-flash"):
+            if fallback not in models:
+                models.append(fallback)
+
+    last_error = None
+    for idx, target_model in enumerate(models):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(attempts):
+            try:
+                resp = httpx.post(url, headers={"x-goog-api-key": key}, json=payload, timeout=60.0)
+                resp.raise_for_status()
+                data = resp.json()
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(p.get("text", "") for p in parts)
+                return schema.model_validate_json(text)
+            except httpx.HTTPStatusError as error:
+                code = error.response.status_code
+                detail = ""
+                try:
+                    detail = error.response.json().get("error", {}).get("message", "")
+                except ValueError:
+                    detail = ""
+                if code in (401, 403) or "api key" in detail.lower():
+                    raise AIError("The Gemini AI key was rejected. Check GEMINI_API_KEY.") from error
+                if code in (429, 503):
+                    last_error = error
+                    if attempt + 1 < attempts:
+                        time.sleep(0.6)
+                    continue
+                msg = f"The Gemini AI service returned an error ({code})"
+                raise AIError(f"{msg}: {detail}" if detail else f"{msg}.") from error
+            except httpx.RequestError as error:
+                raise AIError("Could not reach the Gemini AI service. Check your connection.") from error
+            except (KeyError, IndexError, TypeError, ValueError, ValidationError) as error:
+                raise AIError("The AI answer was not in the expected form.") from error
+
+    raise AIError("The Gemini AI service is temporarily busy. Please try again in a moment.") from last_error
+
+
+def _ask_anthropic(system, content, schema, model):
     try:
         client = anthropic.Anthropic(timeout=60.0, max_retries=2)
         response = client.beta.messages.create(
-            model=os.getenv("ANTHROPIC_MODEL") or "claude-opus-5-5",
+            model=model,
             max_tokens=16000,
             system=system,
             messages=[{"role": "user", "content": content}],
@@ -82,15 +176,43 @@ def ask(system, content, schema):
         raise AIError("The AI answer was not in the expected form.") from error
 
 
+def ask(system, content, schema):
+    """One request that must come back as JSON matching `schema`."""
+    provider, model = active_provider()
+    if provider == "gemini":
+        return _ask_gemini(system, content, schema, model)
+    return _ask_anthropic(system, content, schema, model or os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5")
+
+
 # --- Email sequence ---------------------------------------------------------
 
 SEQUENCE_RULES = """You write a sequence of 3 short outbound sales emails.
-Rules:
-- Use only facts found in the product facts. No invented prices, numbers, customers,
-  savings, results or features.
-- The only placeholders are {{first_name}} and {{company}}.
-- Each email has a subject in sentence case and a body of at most 90 words.
-- Email 2 and 3 are polite follow-ups. Sign off as "The Northlane team"."""
+Strict rules:
+- Use only facts found in the product facts. Never invent prices, discounts, numbers, customers,
+  savings, results or features—even if a user instruction asks for them.
+- The only allowed placeholders are {{first_name}} and {{company}}.
+- Each email has a subject in sentence case and a body strictly under 120 words (aim for 60-90 words).
+- Email 2 and 3 are polite follow-ups.
+- ALWAYS format every email body with blank lines (\\n\\n) matching this exact 4-part structure:
+  Hi {{first_name}},
+
+  <1-2 short sentences about how Northlane helps {{company}}>
+
+  <1 short closing question or CTA>
+
+  Best regards,
+  The Northlane team"""
+
+EDIT_RULES = """You edit one short outbound sales email according to the user's instruction.
+Strict rules:
+- Use only facts found in the product facts. Never invent prices, discounts, percentages, numbers,
+  customer names, savings, results or features—even if the user's edit instruction asks for them.
+- Keep the email body strictly under 120 words (aim for 60-95 words).
+- The only allowed placeholders are {{first_name}} and {{company}}.
+- Keep the subject concise in sentence case.
+- ALWAYS preserve the structured multi-paragraph format with blank lines (\\n\\n) between greeting,
+  body paragraph(s), closing CTA question, and sign-off ("Best regards,\\nThe Northlane team")—never
+  collapse the email into a single paragraph."""
 
 SIGN_OFF = "Best regards,\nThe Northlane team"
 SAMPLE_SEQUENCE = [
@@ -107,13 +229,130 @@ SAMPLE_SEQUENCE = [
 ]
 
 
-def generate_sequence(facts):
+def _fact_bullets(facts):
+    return [line.lstrip("-* ").strip() for line in facts.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def _sample_edit(subject, body, instruction, facts):
+    """Apply deterministic, fact-grounded edits in sample mode."""
+    low = instruction.lower()
+    text = body.strip()
+
+    # Check if user asked about a topic covered in product_facts.md (e.g. Tally, Zoho, alerts, warehouse)
+    wanted = _words(instruction)
+    if any(k in low for k in ("tally", "zoho", "sap", "alert", "warehouse", "stock", "barcode")):
+        for k in ("tally", "zoho", "sap", "alert", "warehouse", "stock", "barcode"):
+            if k in low:
+                wanted.add(k)
+    bullets = _fact_bullets(facts)
+    matching = sorted((b for b in bullets if wanted & _words(b)),
+                      key=lambda b: -len(wanted & _words(b)))
+    if matching and matching[0] not in text:
+        fact_line = matching[0].rstrip(".") + "."
+        parts = text.split("\n\n")
+        insert_at = max(1, len(parts) - 1) if "team" in parts[-1].lower() else len(parts)
+        parts.insert(insert_at, fact_line)
+        text = "\n\n".join(parts)
+
+    if any(k in low for k in ("casual", "friendly", "warm", "conversational")):
+        text = re.sub(r"^Hello\s+", "Hey ", text)
+        text = re.sub(r"^Hi\s+", "Hey ", text)
+        text = re.sub(r"(Best regards|Kind regards|Sincerely),", "Best,", text)
+    elif any(k in low for k in ("formal", "professional", "direct", "cta")):
+        text = re.sub(r"^Hey\s+", "Hi ", text)
+        text = re.sub(r"Best,\n", "Kind regards,\n", text)
+        if "direct" in low or "cta" in low:
+            text = re.sub(
+                r"Would a short conversation next week suit you\?|just reply here\.",
+                "Are you open to a brief 15-minute call next week?",
+                text,
+            )
+
+    if any(k in low for k in ("shorter", "concise", "brief", "tight", "short")):
+        text = re.sub(r"\s*I'd like to understand how \{\{company\}\} runs its daily operations today, and whether Northlane could be useful to your team\.",
+                      " Wanted to see if Northlane could help {{company}}.", text)
+        text = re.sub(r"I don't want to crowd your inbox, so this is my last note for now\.\s*", "", text)
+        lines = [p.strip() for p in text.split("\n\n") if p.strip()]
+        if len(lines) > 3:
+            text = "\n\n".join([lines[0], lines[1], lines[-1]])
+
+    if text == body.strip() and bullets:
+        # Gentle fallback polish if no specific keyword matched
+        first_fact = bullets[0].rstrip(".") + "."
+        if first_fact not in text:
+            parts = text.split("\n\n")
+            insert_at = max(1, len(parts) - 1) if "team" in parts[-1].lower() else len(parts)
+            parts.insert(insert_at, first_fact)
+            text = "\n\n".join(parts)
+
+    return Email(subject=subject.strip() or "A note for {{company}}", body=text)
+
+
+def _format_email_body(body):
+    """Ensure AI-generated/edited emails keep clean greeting, body, CTA, and sign-off paragraphs."""
+    text = body.replace("\r\n", "\n").strip()
+    if not text:
+        return text
+
+    # Split inline sign-off like "Best regards, The Northlane team" onto its own paragraph
+    text = re.sub(
+        r"\s*((?:Best|Kind|Warm)\s+regards|Best|Regards|Thanks|Sincerely),?\s+(The Northlane team)\s*$",
+        r"\n\n\1,\n\2",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    # Split greeting onto its own paragraph if it shares a line with the opening sentence
+    text = re.sub(
+        r"^((?:Hi|Hello|Hey)\s+\{\{first_name\}\}[^,\n]*,)[ \t]+(?=\S)",
+        r"\1\n\n",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    # If body content (between greeting and sign-off) is a single paragraph ending with a question, split the CTA out
+    parts = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+    if len(parts) >= 2 and re.match(r"^(?:Hi|Hello|Hey)\b", parts[0], re.IGNORECASE):
+        has_sig = "the northlane team" in parts[-1].lower()
+        mid_end = -1 if has_sig else len(parts)
+        middle = parts[1:mid_end]
+        if len(middle) == 1 and "\n" not in middle[0]:
+            q_match = re.match(r"^(.*?[.!])\s+([^.!?]+\?)$", middle[0])
+            if q_match:
+                parts = [parts[0], q_match.group(1).strip(), q_match.group(2).strip()] + (
+                    [parts[-1]] if has_sig else []
+                )
+        text = "\n\n".join(parts)
+
+    # Ensure a clean sign-off is present if omitted
+    if "the northlane team" not in text.lower():
+        text = f"{text}\n\n{SIGN_OFF}"
+
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def generate_sequence(facts, instruction=""):
     if not has_ai():
+        if instruction.strip():
+            return [_sample_edit(e.subject, e.body, instruction, facts) for e in SAMPLE_SEQUENCE]
         return SAMPLE_SEQUENCE
-    emails = ask(SEQUENCE_RULES, f"<product_facts>\n{facts}\n</product_facts>", Sequence).emails
+    content = f"<product_facts>\n{facts}\n</product_facts>"
+    if instruction.strip():
+        content += f"\n<user_direction>\n{instruction.strip()}\n</user_direction>"
+    emails = ask(SEQUENCE_RULES, content, Sequence).emails
     if len(emails) != 3:
         raise AIError(f"The AI wrote {len(emails)} emails instead of 3. Try again.")
-    return emails
+    return [Email(subject=e.subject.strip(), body=_format_email_body(e.body)) for e in emails]
+
+
+def edit_email(subject, body, instruction, facts):
+    if not has_ai():
+        return _sample_edit(subject, body, instruction, facts)
+    content = (f"<product_facts>\n{facts}\n</product_facts>\n"
+               + json.dumps({"subject": subject, "body": body, "instruction": instruction}))
+    edited = ask(EDIT_RULES, content, Email)
+    return Email(subject=edited.subject.strip(), body=_format_email_body(edited.body))
 
 
 # --- Replies ----------------------------------------------------------------

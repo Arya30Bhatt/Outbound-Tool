@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 from . import ai, importer, replies, sequence
 from .db import connect, current_day, get_setting, set_setting, transaction
 from .scheduler import approved_templates, send_day
+from .scheduler import render as fill
 
 load_dotenv()
 
@@ -34,7 +35,9 @@ def database():
 
 
 def render(request, conn, template, **context):
-    context |= {"day": current_day(conn), "sample_mode": not ai.has_ai(), "label_names": LABEL_NAMES,
+    status = ai.ai_status()
+    context |= {"day": current_day(conn), "sample_mode": status["sample_mode"],
+                "ai_status": status, "label_names": LABEL_NAMES,
                 "message": request.query_params.get("message"),
                 "error": request.query_params.get("error")}
     return pages.TemplateResponse(request, template, context)
@@ -64,9 +67,18 @@ def dashboard(request: Request, conn=Depends(database)):
     per_day = dict(rows(conn, "SELECT day, COUNT(*) FROM sends GROUP BY day"))
     labels = dict(rows(conn, "SELECT label, COUNT(*) FROM replies WHERE label IS NOT NULL GROUP BY label"))
     drafts = conn.execute("SELECT COUNT(*) FROM replies WHERE draft_status = 'pending'").fetchone()[0]
+    count = lambda sql: conn.execute(sql).fetchone()[0]
+    steps = [  # what must be in place before a day can send anything
+        ("Import companies", "/import", count("SELECT COUNT(*) FROM companies") > 0),
+        ("Import contacts", "/import", count("SELECT COUNT(*) FROM contacts") > 0),
+        ("Upload product facts", "/import", bool(get_setting(conn, "facts"))),
+        ("Write and approve the 3 emails", "/sequence", approved_templates(conn) is not None),
+    ]
     return render(request, conn, "dashboard.html", tiers=tiers, people=people, labels=labels,
+                  steps=steps, ready=all(done for _, _, done in steps),
+                  total_sent=sum(per_day.values()),
                   sent=[(d, per_day.get(d, 0)) for d in range(1, current_day(conn))],
-                  drafts=drafts, approved=approved_templates(conn) is not None)
+                  drafts=drafts)
 
 
 @app.post("/run-day")
@@ -131,16 +143,40 @@ def companies(request: Request, conn=Depends(database)):
 def sequence_page(request: Request, conn=Depends(database)):
     emails = [dict(t) | {"problems": json.loads(t["problems"])}
               for t in rows(conn, "SELECT * FROM templates ORDER BY step")]
-    return render(request, conn, "sequence.html", emails=emails, facts=get_setting(conn, "facts"))
+    person = conn.execute(
+        "SELECT c.first_name, co.name AS company FROM contacts c JOIN companies co USING (domain) "
+        "WHERE co.tier IN ('A','B') ORDER BY co.score DESC, co.name, c.email LIMIT 1").fetchone()
+    first_name, company = (person["first_name"], person["company"]) if person else ("", "")
+    for email in emails:
+        email["preview_subject"] = fill(email["subject"], first_name, company)
+        email["preview_body"] = fill(email["body"], first_name, company)
+    return render(request, conn, "sequence.html", emails=emails, facts=get_setting(conn, "facts"),
+                  preview_for=f"{first_name} at {company}" if person else "a sample person",
+                  preview_first_name=first_name or "there",
+                  preview_company=company or "your company")
 
 
 @app.post("/sequence/generate")
-def generate(conn=Depends(database)):
+def generate(instruction: str = Form(""), conn=Depends(database)):
     try:
-        sequence.generate(conn)
+        sequence.generate(conn, instruction=instruction)
     except ai.AIError as problem:
         return back("/sequence", error=str(problem))
     return back("/sequence", message="New emails written. Review and approve each one.")
+
+
+@app.post("/sequence/{step}/ai-edit")
+def ai_edit_email(step: int, instruction: str = Form(""), subject: str = Form(""), body: str = Form(""),
+                  conn=Depends(database)):
+    if not conn.execute("SELECT 1 FROM templates WHERE step = ?", (step,)).fetchone():
+        raise HTTPException(404)
+    try:
+        problems = sequence.ai_edit(conn, step, subject, body, instruction)
+    except ai.AIError as problem:
+        return back("/sequence", error=str(problem))
+    if problems:
+        return back("/sequence", error=f"Email {step} updated by AI, but has issues to fix before approval.")
+    return back("/sequence", message=f"Email {step} updated with AI. Review and approve it.")
 
 
 @app.post("/sequence/{step}")

@@ -1,5 +1,10 @@
 .venv/
+venv/
 __pycache__/
 .pytest_cache/
 .env
 data/
+node_modules/
+package.json
+package-lock.json
+.DS_Store

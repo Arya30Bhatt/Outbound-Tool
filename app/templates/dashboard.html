@@ -1,39 +1,220 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Dashboard</h2>
-{% if not approved %}<div class="flash note">No emails will be sent until all 3 are <a href="/sequence">approved</a>.</div>{% endif %}
-<form method="post" action="/run-day" onsubmit="this.querySelector('button').disabled = true">
-  <input type="hidden" name="expected_day" value="{{ day }}">
-  <button type="submit">Run next day (day {{ day }})</button>
-</form>
-<div class="grid">
-  <article><h4>Companies by tier</h4>
-    <table><tbody>
-      <tr><td>A (75 or more)</td><td>{{ tiers.A }}</td></tr>
-      <tr><td>B (55 to 74)</td><td>{{ tiers.B }}</td></tr>
-      <tr><td>C (below 55)</td><td>{{ tiers.C }}</td></tr>
+<div id="dashboard-root" data-ready="{{ 'true' if ready else 'false' }}">
+<div class="dash-header">
+  <h2>Dashboard</h2>
+  <div class="dash-cta">
+    <form class="run" method="post" action="/run-day" hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="this">
+      <input type="hidden" name="expected_day" value="{{ day }}">
+      <div class="buttons" {% if not ready %}data-tippy-content="Finish the steps above to run a day."{% endif %}>
+        <button type="submit" class="inline-btn" {% if not ready %}disabled{% endif %}>
+          <i data-lucide="play" class="btn-idle-icon"></i>
+          <i data-lucide="loader-2" class="spin btn-spinner"></i>
+          <span>Run next day (day {{ day }})</span>
+        </button>
+        <span class="htmx-indicator"><i data-lucide="sparkles"></i>Advancing day...</span>
+      </div>
+      {% if not ready %}<small>Finish the steps above to run a day.</small>{% endif %}
+    </form>
+  </div>
+</div>
+{% if not ready %}
+{% set done_count = steps|selectattr(2)|list|length %}
+<article class="checklist-card">
+  <div class="card-title" style="margin-bottom: .5rem">
+    <h4><i data-lucide="list-checks"></i>Get ready to send</h4>
+    <span class="badge {{ 'green' if done_count == steps|length else 'blue' }}">{{ done_count }} of {{ steps|length }} complete</span>
+  </div>
+  <div class="bar is-shimmer" style="margin-bottom: .65rem"><span style="width: {{ (done_count * 100 / (steps|length))|round|int }}%"></span></div>
+  <table class="checklist-table" hx-boost="true" hx-swap="innerHTML transition:true"><tbody>
+    {% for name, url, done in steps %}
+    <tr>
+      <td>{% if done %}{{ name }}{% else %}<a href="{{ url }}">{{ name }}</a>{% endif %}</td>
+      <td><span class="badge {{ 'green' if done else 'amber' }}">{% if done %}<i data-lucide="check"></i>Done{% else %}<span class="pulse-dot amber-dot"></span>To do{% endif %}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody></table>
+</article>
+{% endif %}
+<div class="stats" hx-boost="true" hx-swap="innerHTML transition:true">
+  <a class="stat-link" href="/companies"><article class="kpi-indigo"><div class="kpi-head"><span class="stat-label">Eligible to email</span><span class="kpi-icon"><i data-lucide="users"></i></span></div><b data-countup="{{ people.eligible }}">{{ people.eligible }}</b></article></a>
+  <a class="stat-link" href="/companies"><article class="kpi-slate"><div class="kpi-head"><span class="stat-label">Held (tier C)</span><span class="kpi-icon"><i data-lucide="pause-circle"></i></span></div><b data-countup="{{ people.held }}">{{ people.held }}</b></article></a>
+  <a class="stat-link" href="/sent"><article class="kpi-emerald"><div class="kpi-head"><span class="stat-label">Emails sent</span><span class="kpi-icon"><i data-lucide="send"></i></span></div><b data-countup="{{ total_sent }}">{{ total_sent }}</b></article></a>
+  <a class="stat-link" href="/replies"><article class="kpi-amber"><div class="kpi-head"><span class="stat-label">Drafts to approve{% if drafts %} <span class="pulse-dot amber-dot" aria-label="Pending drafts"></span>{% endif %}</span><span class="kpi-icon"><i data-lucide="file-check-2"></i></span></div><b data-countup="{{ drafts }}">{{ drafts }}</b></article></a>
+</div>
+<div class="dashboard-grid">
+  <article>
+    <div class="card-title" style="margin-bottom: .65rem"><h4><i data-lucide="pie-chart"></i>Companies by tier</h4></div>
+    {% set total_companies = tiers.A + tiers.B + tiers.C %}
+    {% if total_companies %}
+    <div class="chart-box chart-box-donut">
+      <canvas id="tierChart"></canvas>
+      <div class="donut-center"><b>{{ total_companies }}</b><small>companies</small></div>
+    </div>
+    {% endif %}
+    <table class="summary-table"><tbody>
+      <tr><td><span class="badge green" data-tippy-content="Tier A (75–100 pts): Highest-fit companies, emailed first.">A</span> 75 or more</td><td>{{ tiers.A }}</td></tr>
+      <tr><td><span class="badge blue" data-tippy-content="Tier B (55–74 pts): Good-fit companies, emailed after Tier A.">B</span> 55 to 74</td><td>{{ tiers.B }}</td></tr>
+      <tr><td><span class="badge" data-tippy-content="Tier C (below 55 pts): Held and never emailed.">C</span> below 55</td><td>{{ tiers.C }}</td></tr>
     </tbody></table>
   </article>
-  <article><h4>People</h4>
-    <table><tbody>
-      <tr><td>Eligible to email</td><td>{{ people.eligible }}</td></tr>
-      <tr><td>Held (tier C)</td><td>{{ people.held }}</td></tr>
-      <tr><td>Stopped after a reply</td><td>{{ people.stopped }}</td></tr>
-      <tr><td>Paused for review</td><td>{{ people.paused }}</td></tr>
-    </tbody></table>
-  </article>
-  <article><h4>Replies by label</h4>
-    <table><tbody>
+  <article>
+    <div class="card-title" style="margin-bottom: .65rem"><h4><i data-lucide="bar-chart-3"></i>Replies by label</h4></div>
+    {% if labels %}<div class="chart-box"><canvas id="replyChart"></canvas></div>{% endif %}
+    <table class="summary-table replies-table"><tbody>
       {% for key, name in label_names.items() %}<tr><td>{{ name }}</td><td>{{ labels.get(key, 0) }}</td></tr>{% endfor %}
     </tbody></table>
   </article>
+  <article>
+    <div class="card-title" style="margin-bottom: .65rem"><h4><i data-lucide="trending-up"></i>Emails sent per day</h4></div>
+    {% if sent %}
+    <div class="chart-box"><canvas id="sentChart"></canvas></div>
+    <table class="summary-table"><tbody>
+      {% for number, count in sent %}
+      <tr><td>Day {{ number }}</td><td style="width: 55%; padding-inline: .6rem"><div class="bar"><span style="width: {{ count * 10 }}%"></span></div></td><td>{{ count }}</td></tr>
+      {% endfor %}
+    </tbody></table>
+    {% else %}
+    <div class="empty-card-body">
+      <i data-lucide="inbox" style="width: 1.5rem; height: 1.5rem; opacity: .7"></i>
+      <span>No days run yet.</span>
+    </div>
+    {% endif %}
+  </article>
 </div>
-<article><h4>Drafts waiting for approval: {{ drafts }}</h4>{% if drafts %}<a href="/replies">Review drafts</a>{% endif %}</article>
-<article><h4>Emails sent per day</h4>
-  {% if sent %}
-  <table><thead><tr><th>Day</th><th>Emails</th></tr></thead><tbody>
-    {% for number, count in sent %}<tr><td>{{ number }}</td><td>{{ count }}</td></tr>{% endfor %}
-  </tbody></table>
-  {% else %}<p>No days run yet.</p>{% endif %}
-</article>
+<p><small>{{ people.stopped }} people stopped after a reply, {{ people.paused }} paused for review.</small></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function() {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Animate top KPI counters
+    document.querySelectorAll('b[data-countup]').forEach((el) => {
+      const target = parseInt(el.dataset.countup || '0', 10);
+      if (reducedMotion || !Number.isFinite(target) || target <= 0) return;
+      const duration = 350;
+      const start = performance.now();
+      el.textContent = '0';
+      function step(now) {
+        const progress = Math.min((now - start) / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        el.textContent = Math.round(target * eased);
+        if (progress < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    });
+
+    if (!window.Chart) return;
+    if (window._outboundThemeChartHandler) {
+      window.removeEventListener('themechange', window._outboundThemeChartHandler);
+    }
+    const charts = [];
+    const chartAnim = { duration: reducedMotion ? 0 : 650, easing: 'easeOutQuart' };
+    function themeColors() {
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      return {
+        dark,
+        text: dark ? '#94A3B8' : '#64748B',
+        grid: dark ? 'rgba(148, 163, 184, 0.14)' : '#E2E8F0',
+        accent: dark ? '#818CF8' : '#4F46E5',
+        cyan: dark ? '#22D3EE' : '#06B6D4',
+        slate: dark ? '#475569' : '#94A3B8'
+      };
+    }
+
+    function initCharts() {
+      charts.forEach(c => c.destroy());
+      charts.length = 0;
+      const tc = themeColors();
+      Chart.defaults.font.family = "'Inter', system-ui, -apple-system, sans-serif";
+      Chart.defaults.color = tc.text;
+
+      const tierEl = document.getElementById('tierChart');
+      if (tierEl) {
+        charts.push(new Chart(tierEl, {
+          type: 'doughnut',
+          data: {
+            labels: ['Tier A', 'Tier B', 'Tier C'],
+            datasets: [{
+              data: [{{ tiers.A }}, {{ tiers.B }}, {{ tiers.C }}],
+              backgroundColor: ['#10B981', tc.accent, tc.slate],
+              borderWidth: 0
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '72%',
+            animation: chartAnim,
+            plugins: { legend: { display: false } }
+          }
+        }));
+      }
+
+      const replyEl = document.getElementById('replyChart');
+      if (replyEl) {
+        charts.push(new Chart(replyEl, {
+          type: 'bar',
+          data: {
+            labels: [{% for key, name in label_names.items() %}{{ name|tojson }}{% if not loop.last %}, {% endif %}{% endfor %}],
+            datasets: [{
+              label: 'Replies',
+              data: [{% for key, name in label_names.items() %}{{ labels.get(key, 0) }}{% if not loop.last %}, {% endif %}{% endfor %}],
+              backgroundColor: ['#10B981', tc.accent, '#F59E0B', '#F43F5E', tc.slate, '#E11D48'],
+              borderRadius: 4
+            }]
+          },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: chartAnim,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { beginAtZero: true, ticks: { precision: 0, color: tc.text }, grid: { color: tc.grid } },
+              y: { ticks: { color: tc.text }, grid: { display: false } }
+            }
+          }
+        }));
+      }
+
+      const sentEl = document.getElementById('sentChart');
+      if (sentEl) {
+        const ctx = sentEl.getContext('2d');
+        const sentGrad = ctx.createLinearGradient(0, 0, 0, 170);
+        sentGrad.addColorStop(0, tc.accent);
+        sentGrad.addColorStop(1, tc.cyan);
+        charts.push(new Chart(sentEl, {
+          type: 'bar',
+          data: {
+            labels: [{% for number, count in sent %}'Day {{ number }}'{% if not loop.last %}, {% endif %}{% endfor %}],
+            datasets: [{
+              label: 'Emails sent',
+              data: [{% for number, count in sent %}{{ count }}{% if not loop.last %}, {% endif %}{% endfor %}],
+              backgroundColor: sentGrad,
+              borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 },
+              borderSkipped: false
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: chartAnim,
+            plugins: { legend: { display: false } },
+            scales: {
+              y: { beginAtZero: true, suggestedMax: 10, ticks: { precision: 0, color: tc.text }, grid: { color: tc.grid } },
+              x: { ticks: { color: tc.text }, grid: { display: false } }
+            }
+          }
+        }));
+      }
+    }
+
+    initCharts();
+    window._outboundThemeChartHandler = initCharts;
+    window.addEventListener('themechange', initCharts);
+  })();
+</script>
 {% endblock %}

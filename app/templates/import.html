@@ -1,28 +1,68 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Import</h2>
-<p>Upload in this order. Importing a file again does not create duplicates.</p>
-{% for kind, title, accept in [("companies", "1. Companies (CSV)", ".csv"), ("contacts", "2. Contacts (CSV)", ".csv"),
-                               ("facts", "3. Product facts (Markdown)", ".md,.txt"), ("replies", "4. Replies (CSV)", ".csv")] %}
+<p class="lead">Choose or drop each file in this order; it uploads straight away. Importing a file again does not create duplicates.</p>
+<div class="import-grid">
+{% for kind, title, accept, icon in [
+  ("companies", "1. Companies (CSV)", ".csv", "building-2"),
+  ("contacts", "2. Contacts (CSV)", ".csv", "users"),
+  ("facts", "3. Product facts (Markdown)", ".md,.txt", "file-text"),
+  ("replies", "4. Replies (CSV)", ".csv", "message-square-reply")
+] %}
+{% set loaded = facts if kind == "facts" else kind in results %}
 <article>
-  <h4>{{ title }}</h4>
-  <form method="post" action="/import/{{ kind }}" enctype="multipart/form-data">
-    <fieldset role="group">
-      <input type="file" name="file" accept="{{ accept }}" required aria-label="{{ title }}">
-      <button type="submit">Upload</button>
-    </fieldset>
+  <div class="card-title" style="margin-bottom: .75rem">
+    <h4><i data-lucide="{{ icon }}"></i>{{ title }}</h4>
+    <span class="badge {{ 'green' if loaded else 'amber' }}"><i data-lucide="{{ 'check' if loaded else 'clock' }}"></i>{{ "Uploaded" if loaded else "Not uploaded" }}</span>
+  </div>
+  <form method="post" action="/import/{{ kind }}" enctype="multipart/form-data" class="dropzone" hx-boost="true" hx-swap="innerHTML transition:true" hx-indicator="#import-indicator-{{ kind }}">
+    <input type="file" name="file" accept="{{ accept }}" onchange="this.form.requestSubmit()" required aria-label="{{ title }}">
+    <span id="import-indicator-{{ kind }}" class="htmx-indicator" style="margin-top: .45rem"><i data-lucide="loader-2" class="spin"></i>Importing...</span>
   </form>
-  {% if kind == "facts" and facts %}<details><summary>Current product facts</summary><div class="text">{{ facts }}</div></details>{% endif %}
+  {% if kind == "facts" and facts %}
+  <div x-data="{ open: false }" style="margin-top: .75rem">
+    <button type="button" class="pill-btn" @click="open = !open"><i data-lucide="file-text"></i><span x-text="open ? 'Hide product facts' : 'Show current product facts'">Show current product facts</span></button>
+    <div class="preview-panel text" x-show="open" x-cloak x-transition.opacity.duration.200ms>{{ facts }}</div>
+  </div>
+  {% endif %}
   {% if kind in results %}
     {% set result = results[kind] %}
-    <p><strong>{{ result.accepted }} accepted</strong>, {{ result.already }} already imported,
-       {{ result.rejected|length }} rejected (latest upload).</p>
+    <div class="import-badges">
+       <span class="badge green">{{ result.accepted }} accepted</span>
+       <span class="badge">{{ result.already }} already imported</span>
+       <span class="badge {{ 'red' if result.rejected else '' }}">{{ result.rejected|length }} rejected</span>
+    </div>
     {% if result.rejected %}
-    <table><thead><tr><th>Line</th><th>Row</th><th>Reason</th></tr></thead><tbody>
-      {% for r in result.rejected %}<tr><td>{{ r.row_no }}</td><td>{{ r.identifier }}</td><td>{{ r.reason }}</td></tr>{% endfor %}
-    </tbody></table>
+    <div x-data="{ open: true }" style="margin-top: .75rem">
+      <button type="button" class="pill-btn" @click="open = !open"><i data-lucide="alert-circle"></i><span x-text="open ? 'Hide rejected rows' : 'Show rejected rows'">Hide rejected rows</span></button>
+      <div class="table-scroll" x-show="open" x-transition.opacity.duration.200ms style="margin-top: .5rem">
+        <table class="rejected-table"><thead><tr><th>Line</th><th>Row</th><th>Reason</th></tr></thead><tbody>
+          {% for r in result.rejected %}<tr><td>{{ r.row_no }}</td><td>{{ r.identifier }}</td><td>{{ r.reason }}</td></tr>{% endfor %}
+        </tbody></table>
+      </div>
+    </div>
     {% endif %}
   {% endif %}
 </article>
 {% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function() {
+    document.querySelectorAll('.dropzone').forEach((zone) => {
+      const input = zone.querySelector('input[type="file"]');
+      zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dragover'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+      zone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        zone.classList.remove('dragover');
+        if (e.dataTransfer.files.length && input) {
+          input.files = e.dataTransfer.files;
+          zone.requestSubmit();
+        }
+      });
+    });
+  })();
+</script>
 {% endblock %}

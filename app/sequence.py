@@ -6,12 +6,12 @@ from .checks import check_email
 from .db import get_setting, transaction
 
 
-def generate(conn):
+def generate(conn, instruction=""):
     """Replace the sequence with a new one. On failure the old one stays."""
     facts = get_setting(conn, "facts")
     if not facts:
         raise ai.AIError("Upload product_facts.md first.")
-    emails = ai.generate_sequence(facts)  # raises before anything is changed
+    emails = ai.generate_sequence(facts, instruction) if instruction.strip() else ai.generate_sequence(facts)
     with transaction(conn):
         conn.execute("DELETE FROM templates")
         for step, email in enumerate(emails, start=1):
@@ -46,4 +46,20 @@ def save(conn, step, subject, body, approve):
     conn.execute(
         "UPDATE templates SET subject = ?, body = ?, approved = ?, problems = ? WHERE step = ?",
         (subject, body, int(approve and not problems), json.dumps(problems), step))
+    return problems
+
+
+def ai_edit(conn, step, subject, body, instruction):
+    """Edit one email using AI, clear approval, and run validation checks."""
+    facts = get_setting(conn, "facts")
+    if not facts:
+        raise ai.AIError("Upload product_facts.md first.")
+    if not instruction or not instruction.strip():
+        raise ai.AIError("Enter an instruction for the AI edit.")
+    edited = ai.edit_email(subject, body, instruction.strip(), facts)
+    new_body = edited.body.replace("\r\n", "\n")
+    problems = problems_for(conn, edited.subject, new_body)
+    conn.execute(
+        "UPDATE templates SET subject = ?, body = ?, approved = 0, problems = ? WHERE step = ?",
+        (edited.subject, new_body, json.dumps(problems), step))
     return problems

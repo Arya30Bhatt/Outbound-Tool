@@ -1,12 +1,98 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Sent emails (simulated)</h2>
-{% if not emails %}<p>Nothing sent yet.</p>{% else %}
-<table><thead><tr><th>Day</th><th>To</th><th>Email</th><th>Final text</th></tr></thead><tbody>
-  {% for e in emails %}
-  <tr><td>{{ e.day }}</td><td>{{ e.email }}</td><td>{{ e.step }}</td>
-      <td><details><summary>{{ e.subject }}</summary><div class="text">{{ e.body }}</div></details></td></tr>
+<div id="sent-page" x-data="{ open: false, active: { email: '', step: '', day: '', subject: '', body: '' } }"
+     @open-sent-drawer.window="active = $event.detail; open = true"
+     @keydown.escape.window="open = false">
+  <div class="card-title" style="margin-bottom: .35rem">
+    <h2 style="margin: 0">Sent emails</h2>
+    {% if emails %}<span class="badge blue"><i data-lucide="send"></i>{{ emails|length }} total sent</span>{% endif %}
+  </div>
+  <p class="lead">Simulated: nothing real is sent. Newest day first.</p>
+  {% if not emails %}<article>Nothing sent yet. Run a day from the <a href="/" hx-boost="true" hx-swap="innerHTML transition:true">Dashboard</a>.</article>{% endif %}
+  {% if emails %}
+  <script type="application/json" id="sent-emails-json">{% set payload = {} %}{% for e in emails %}{% set _ = payload.update({e.day ~ '-' ~ e.step ~ '-' ~ e.email: {"email": e.email, "step": e.step, "day": e.day, "subject": e.subject, "body": e.body}}) %}{% endfor %}{{ payload|tojson }}</script>
+  {% endif %}
+  {% for number, group in emails|groupby("day")|reverse %}
+  <article class="table-card" style="margin-bottom: 16px">
+    <div class="card-title sent-card-head" style="padding: 14px 20px; border-bottom: 1px solid var(--card-border)">
+      <h4><i data-lucide="calendar-check"></i>Day {{ number }}</h4>
+      <span class="badge blue">{{ group|length }} emails</span>
+    </div>
+    <figure><table class="sent-table"><thead><tr><th>To</th><th>Email</th><th>Subject (click to read)</th></tr></thead><tbody>
+      {% for e in group %}
+      {% set key = e.day ~ '-' ~ e.step ~ '-' ~ e.email %}
+      <tr>
+        <td><strong>{{ e.email }}</strong></td>
+        <td><span class="badge">{{ e.step }} of 3</span></td>
+        <td><button type="button" class="outline inline-btn read-sent-btn" data-sent-key="{{ key }}" style="padding: .3rem .65rem; font-size: .88rem"><i data-lucide="eye"></i>{{ e.subject }}</button></td>
+      </tr>
+      {% endfor %}
+    </tbody></table></figure>
+  </article>
   {% endfor %}
-</tbody></table>
-{% endif %}
+
+  <div class="drawer-backdrop" x-show="open" x-cloak
+       x-transition:enter="transition-fade"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       x-transition:leave="transition-fade"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       @click.self="open = false" role="dialog" aria-modal="true" aria-label="Sent email preview">
+    <div class="drawer-panel" x-show="open"
+         x-transition:enter="transition-drawer"
+         x-transition:enter-start="drawer-hidden"
+         x-transition:enter-end="drawer-shown"
+         x-transition:leave="transition-drawer"
+         x-transition:leave-start="drawer-shown"
+         x-transition:leave-end="drawer-hidden">
+      <div class="drawer-header">
+        <div>
+          <span class="badge blue" x-text="'Day ' + active.day + ' · Email ' + active.step + ' of 3'"></span>
+          <h4 style="margin: .5rem 0 .2rem" x-text="active.subject"></h4>
+          <small class="lead" x-text="'To: ' + active.email"></small>
+        </div>
+        <button type="button" class="theme-btn" @click="open = false" aria-label="Close drawer"><i data-lucide="x"></i></button>
+      </div>
+      <div class="text" x-text="active.body"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function() {
+    const dataEl = document.getElementById('sent-emails-json');
+    const sentMap = dataEl ? JSON.parse(dataEl.textContent) : {};
+
+    const container = document.getElementById('sent-page');
+    if (container && !container.dataset.bound) {
+      container.dataset.bound = '1';
+      container.addEventListener('click', (e) => {
+        const btn = e.target.closest('.read-sent-btn');
+        if (!btn) return;
+        const item = sentMap[btn.dataset.sentKey];
+        if (item) {
+          window.dispatchEvent(new CustomEvent('open-sent-drawer', { detail: item }));
+        }
+      });
+    }
+
+    if (window.simpleDatatables) {
+      document.querySelectorAll('.sent-table').forEach((table) => {
+        const dt = new simpleDatatables.DataTable(table, {
+          searchable: true,
+          perPage: 25,
+          perPageSelect: false,
+          labels: { placeholder: 'Filter recipients or subject...' }
+        });
+        const refresh = () => { if (window.initOutboundUI) window.initOutboundUI({ allowToast: false }); };
+        refresh();
+        dt.on('datatable.update', refresh);
+        dt.on('datatable.page', refresh);
+        dt.on('datatable.sort', refresh);
+      });
+    }
+  })();
+</script>
 {% endblock %}

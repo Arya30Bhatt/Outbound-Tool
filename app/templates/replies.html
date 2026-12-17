@@ -1,41 +1,100 @@
 {% extends "base.html" %}
 {% block content %}
+{% set colours = {"interested": "green", "question": "blue", "not_now": "amber", "unsubscribe": "red", "needs_review": "red"} %}
+{% set label_tips = {
+  "interested": "Interested: follow-ups stopped and an answer draft was created for approval.",
+  "question": "Question: follow-ups stopped and a grounded answer draft was created.",
+  "not_now": "Not now: follow-ups stopped and a polite closing draft was created.",
+  "unsubscribe": "Unsubscribe: contact stopped and email permanently added to suppressions.",
+  "out_of_office": "Out of office: contact stays active so scheduled follow-ups continue.",
+  "needs_review": "Needs review: AI could not classify reliably; contact is paused until you pick a label."
+} %}
 <h2>Replies</h2>
-{% if waiting %}<p>{{ waiting }} uploaded replies are dated later and will be processed on their day.</p>{% endif %}
-{% if not known and not unknown %}<p>No replies processed yet.</p>{% endif %}
+<p class="lead">Check each label and draft. Nothing is answered until you approve it.</p>
+{% if waiting %}<div class="flash note"><div class="flash-body"><i data-lucide="clock"></i><span>{{ waiting }} uploaded replies are waiting for their day to be run.</span></div></div>{% endif %}
+{% if not known and not unknown %}<article>No replies processed yet.</article>{% endif %}
+{% if known %}
+<div class="filter-pills" id="reply-filters">
+  <button type="button" class="pill-btn active" data-filter="all">All ({{ known|length }})</button>
+  <button type="button" class="pill-btn" data-filter="pending">Waiting approval ({{ known|selectattr('draft_status', 'equalto', 'pending')|list|length }})</button>
+  <button type="button" class="pill-btn" data-filter="needs_review">Needs review ({{ known|selectattr('label', 'equalto', 'needs_review')|list|length }})</button>
+  <button type="button" class="pill-btn" data-filter="approved">Approved ({{ known|selectattr('draft_status', 'equalto', 'approved')|list|length }})</button>
+</div>
+{% endif %}
 {% for r in known %}
-<article>
-  <header>Day {{ r.day }} &middot; {{ r.email }} &middot; <strong>{{ label_names[r.label] }}</strong></header>
+{% set filter_status = 'needs_review' if r.label == 'needs_review' else (r.draft_status or 'other') %}
+<article class="reply-card" data-status="{{ filter_status }}">
+  <header><span class="badge {{ colours.get(r.label, '') }}" data-tippy-content="{{ label_tips.get(r.label, '') }}">{% if r.label == 'needs_review' %}<span class="pulse-dot rose-dot"></span>{% endif %}{{ label_names[r.label] }}</span>
+    <strong>{{ r.email }}</strong> &middot; Day {{ r.day }}
+    {% if r.draft_status == "approved" %}<span class="badge green" data-tippy-content="This draft passed all claim checks and has been approved."><i data-lucide="check"></i>Answer approved</span>
+    {% elif r.draft_status == "pending" %}<span class="badge amber" data-tippy-content="Review and approve this draft before it counts as answered."><span class="pulse-dot amber-dot"></span>Waiting for approval</span>{% endif %}</header>
   <blockquote class="text">{{ r.text }}</blockquote>
-  {% if r.error %}<div class="flash bad">{{ r.error }}</div>{% endif %}
+  {% if r.error %}<div class="flash bad"><div class="flash-body"><i data-lucide="alert-triangle"></i><span>{{ r.error }}</span></div></div>{% endif %}
   {% if r.label == "needs_review" %}
-  <form method="post" action="/replies/{{ r.id }}/label">
+  <form method="post" action="/replies/{{ r.id }}/label" hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="#reply-indicator-{{ r.id }}">
     <fieldset role="group">
       <select name="label" required aria-label="Label">
         <option value="">Choose a label</option>
         {% for key, name in label_names.items() if key != "needs_review" %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
       </select>
-      <button type="submit">Save label</button>
+      <button type="submit" class="inline-btn"><i data-lucide="tag"></i>Save label</button>
     </fieldset>
+    <span id="reply-indicator-{{ r.id }}" class="htmx-indicator"><i data-lucide="loader-2" class="spin"></i>Saving label...</span>
   </form>
   {% elif r.draft_status == "approved" %}
-    <p><strong>Approved answer</strong></p><div class="text">{{ r.draft }}</div>
+    <div class="text">{{ r.draft }}</div>
   {% elif r.draft_status == "pending" %}
-  <form method="post" action="/replies/{{ r.id }}/draft">
-    <label>Draft answer <textarea name="draft">{{ r.draft }}</textarea></label>
+  <form method="post" action="/replies/{{ r.id }}/draft" hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" hx-indicator="#reply-indicator-{{ r.id }}">
+    <label>Draft answer <textarea name="draft" class="word-counted" data-max="120">{{ r.draft }}</textarea></label>
+    <div class="field-meta">
+      <span>Edit if needed before approving</span>
+      <span class="word-count-badge">0 / 120 words</span>
+    </div>
     <div class="buttons">
-      <button type="submit" name="action" value="approve">Save and approve</button>
-      <button type="submit" name="action" value="save" class="secondary">Save only</button>
+      <button type="submit" name="action" value="approve"><i data-lucide="check-circle"></i>Save and approve</button>
+      <button type="submit" name="action" value="save" class="secondary"><i data-lucide="save"></i>Save only</button>
+      <span id="reply-indicator-{{ r.id }}" class="htmx-indicator"><i data-lucide="loader-2" class="spin"></i>Saving...</span>
     </div>
   </form>
-    {% if not r.draft %}<form method="post" action="/replies/{{ r.id }}/retry"><button type="submit" class="outline">Try drafting again</button></form>{% endif %}
+    {% if not r.draft %}<form method="post" action="/replies/{{ r.id }}/retry" hx-boost="true" hx-swap="innerHTML transition:true" hx-disabled-elt="find button" style="margin-top: .5rem"><button type="submit" class="outline inline-btn"><i data-lucide="refresh-cw"></i>Try drafting again</button></form>{% endif %}
+  {% elif r.label == "unsubscribe" %}<small>This address is now blocked for good.</small>
+  {% else %}<small>No answer needed. The sequence continues.</small>
   {% endif %}
 </article>
 {% endfor %}
 {% if unknown %}
 <h3>From unknown addresses</h3>
-<table><thead><tr><th>Day</th><th>From</th><th>Label</th><th>Reply</th></tr></thead><tbody>
-  {% for r in unknown %}<tr><td>{{ r.day }}</td><td>{{ r.email }}</td><td>{{ label_names[r.label] }}</td><td class="text">{{ r.text }}</td></tr>{% endfor %}
-</tbody></table>
+<article><figure><table><thead><tr><th>Day</th><th>From</th><th>Label</th><th>Reply</th></tr></thead><tbody>
+  {% for r in unknown %}<tr><td>{{ r.day }}</td><td>{{ r.email }}</td><td><span class="badge {{ colours.get(r.label, '') }}" data-tippy-content="{{ label_tips.get(r.label, '') }}">{{ label_names[r.label] }}</span></td><td class="text">{{ r.text }}</td></tr>{% endfor %}
+</tbody></table></figure></article>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  (function() {
+    document.querySelectorAll('#reply-filters .pill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#reply-filters .pill-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const filter = btn.dataset.filter;
+        document.querySelectorAll('.reply-card').forEach((card) => {
+          card.style.display = (filter === 'all' || card.dataset.status === filter) ? '' : 'none';
+        });
+      });
+    });
+
+    document.querySelectorAll('textarea.word-counted').forEach((ta) => {
+      const badge = ta.closest('form')?.querySelector('.word-count-badge');
+      const max = parseInt(ta.dataset.max || '120', 10);
+      function update() {
+        if (!badge) return;
+        const words = ta.value.trim() ? ta.value.trim().split(/\s+/).length : 0;
+        badge.textContent = `${words} / ${max} words`;
+        badge.className = 'word-count-badge ' + (words > max ? 'word-over' : words >= max - 15 ? 'word-warn' : 'word-ok');
+      }
+      ta.addEventListener('input', update);
+      update();
+    });
+  })();
+</script>
 {% endblock %}

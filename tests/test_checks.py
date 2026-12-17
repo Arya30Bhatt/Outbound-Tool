@@ -84,3 +84,94 @@ def test_ai_review_failure_blocks_approval(conn, monkeypatch):
 
     monkeypatch.setattr(ai, "review_claims", fail)
     assert sequence.save(conn, 1, "Hello", GOOD, approve=True)
+
+
+def test_provider_priority_and_lightweight_defaults(monkeypatch):
+    monkeypatch.delenv("OUTBOUND_SAMPLE_MODE", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+    assert ai.active_provider() == ("sample", None)
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    assert ai.active_provider() == ("anthropic", "claude-haiku-5-5")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-test")
+    assert ai.active_provider() == ("gemini", "gemini-3.5-flash-lite")
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom")
+    assert ai.active_provider() == ("gemini", "gemini-custom")
+
+    monkeypatch.setenv("OUTBOUND_SAMPLE_MODE", "1")
+    assert ai.active_provider() == ("sample", None)
+
+
+def test_gemini_schema_uses_uppercase_types_and_handles_400_detail(monkeypatch):
+    schema = ai._gemini_schema(ai.Sequence)
+    assert schema["type"] == "OBJECT"
+    assert schema["properties"]["emails"]["type"] == "ARRAY"
+    assert schema["properties"]["emails"]["items"]["type"] == "OBJECT"
+    assert schema["properties"]["emails"]["items"]["properties"]["subject"]["type"] == "STRING"
+
+    import httpx
+
+    def mock_400(detail):
+        req = httpx.Request("POST", "https://example.com")
+        resp = httpx.Response(400, json={"error": {"message": detail}}, request=req)
+        def raise_post(*args, **kwargs):
+            resp.raise_for_status()
+        return raise_post
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(httpx, "post", mock_400("API key not valid. Please pass a valid API key."))
+    with pytest.raises(ai.AIError, match="GEMINI_API_KEY"):
+        ai._ask_gemini("sys", "hi", ai.Email, "gemini-3.5-flash-lite")
+
+    monkeypatch.setattr(httpx, "post", mock_400("Invalid JSON payload received."))
+    with pytest.raises(ai.AIError, match="Invalid JSON payload received"):
+        ai._ask_gemini("sys", "hi", ai.Email, "gemini-3.5-flash-lite")
+
+
+def test_format_email_body_restores_paragraphs_and_signoff():
+    collapsed = (
+        "Hi {{first_name}}, happy new year! Northlane tracks stock for {{company}}. "
+        "Would you be open to a quick chat? Best regards, The Northlane team"
+    )
+    formatted = ai._format_email_body(collapsed)
+    assert formatted == (
+        "Hi {{first_name}},\n\n"
+        "happy new year! Northlane tracks stock for {{company}}.\n\n"
+        "Would you be open to a quick chat?\n\n"
+        "Best regards,\nThe Northlane team"
+    )
+    no_signoff = "Hi {{first_name}}, Northlane works with Tally. Can we talk?"
+    assert ai._format_email_body(no_signoff).endswith("Best regards,\nThe Northlane team")
+
+
+def test_gemini_503_retries_and_falls_back(monkeypatch):
+    import httpx
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(url)
+        req = httpx.Request("POST", url)
+        if "gemini-3.5-flash-lite" in url:
+            return httpx.Response(503, json={"error": {"message": "high demand"}}, request=req)
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": '{"subject": "Hi", "body": "Body"}'}]}}]},
+            request=req,
+        )
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setattr(ai.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    res = ai._ask_gemini("sys", "hi", ai.Email, "gemini-3.5-flash-lite")
+    assert res.subject == "Hi"
+    assert len(calls) == 3
+    assert "gemini-3.1-flash-lite" in calls[-1]
